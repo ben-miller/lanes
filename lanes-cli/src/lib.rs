@@ -1647,10 +1647,11 @@ fn context_target<'a>(cfg: &'a config::Config, focused_id: Option<&str>, driver_
 /// a window on every keypress would be a jarring side effect the hotkey
 /// never asked for - raising is as far as this goes.
 ///
-/// Falls back to a plain `open -a` of a sensible default app when there's
-/// no focused lane, or the focused lane has no target for this driver -
-/// the same bare behavior the hotkey had before it became context-aware,
-/// so "no better answer available" is never worse than today.
+/// Falls back when there's no focused lane, or the focused lane has no
+/// target for this driver (`fallback_activate`): a plain `open -a` of a
+/// sensible default app (Obsidian), or Boards raised as it is - the same
+/// bare behavior the hotkey had before it became context-aware, so "no
+/// better answer available" is never worse than today.
 pub fn activate_context(driver_name: &str) -> Result<(), String> {
     let cfg = config::Config::load();
     let focused = state::read_focused_lane();
@@ -1676,9 +1677,26 @@ fn activate_and_raise(target: &model::Target, default_session: Option<&str>) -> 
 fn fallback_activate(driver_name: &str) -> Result<(), String> {
     let app_name = match driver_name {
         "obsidian" => "Obsidian",
+        "boards" => return raise_boards(),
         other => return Err(format!("no fallback activation for driver '{other}'")),
     };
     run_command_checked(std::process::Command::new("open").args(["-a", app_name]), "open -a")
+}
+
+/// Boards brought forward as it is - no project to open, since there's no
+/// lane's to choose - over its appctl socket (`show`). Not `open -a`:
+/// there's no installed Boards.app for it to find, only the dev build,
+/// which appctl reaches. Boards not running is a plain error saying so.
+fn raise_boards() -> Result<(), String> {
+    let outcome = match appctl::default_state_root() {
+        Some(root) => activate_via_appctl(&root, "boards", vec![("show", serde_json::Map::new())], None),
+        None => AppctlOutcome::NoInstance,
+    };
+    match outcome {
+        AppctlOutcome::Activated(_) => Ok(()),
+        AppctlOutcome::AppError(msg) => Err(msg),
+        AppctlOutcome::NoInstance => Err("Boards isn't running".to_string()),
+    }
 }
 
 /// Resolve a lane id: use `explicit` if given, otherwise fall back to
